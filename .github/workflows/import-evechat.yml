@@ -2,9 +2,6 @@ name: Import EVE Chat
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/import-evechat.yml'
 
 permissions:
   contents: write
@@ -15,62 +12,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download EVE Chat from source
+      - name: Download source files
         run: |
           mkdir -p icons
-          curl -sL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/index.html" -o index.raw.html
-          curl -sL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/icons/icon-192x192.png" -o icons/icon-192x192.png
-          curl -sL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/icons/icon-512x512.png" -o icons/icon-512x512.png
-          curl -sL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/favicon.ico" -o favicon.ico || true
-          ls -la icons index.raw.html
+          curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/index.html" -o index.raw.html
+          curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/icons/icon-192x192.png" -o icons/icon-192x192.png
+          curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/icons/icon-512x512.png" -o icons/icon-512x512.png
+          curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/favicon.ico" -o favicon.ico || true
+          ls -la
 
-      - name: Patch index.html for PWA
+      - name: Patch index for PWA
         run: |
-          python3 << 'PY'
+          python3 -c "
           from pathlib import Path
           html = Path('index.raw.html').read_text(encoding='utf-8', errors='ignore')
           if html.startswith('\ufeff'):
               html = html[1:]
-          pwa_meta = '''
-    <meta name="theme-color" content="#78A8E8">
-    <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="EVE Chat">
-    <link rel="apple-touch-icon" href="icons/icon-192x192.png">
-    <link rel="apple-touch-icon" sizes="192x192" href="icons/icon-192x192.png">
-    <link rel="apple-touch-icon" sizes="512x512" href="icons/icon-512x512.png">
-'''
+          meta = '''    <meta name=\"theme-color\" content=\"#78A8E8\">\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"default\">\n    <meta name=\"apple-mobile-web-app-title\" content=\"EVE Chat\">\n    <link rel=\"apple-touch-icon\" href=\"icons/icon-192x192.png\">\n'''
           if 'apple-mobile-web-app-capable' not in html:
-              if 'manifest.json' in html:
-                  html = html.replace(
-                      '<link rel="manifest" href="manifest.json">',
-                      '<link rel="manifest" href="manifest.json">' + pwa_meta,
-                      1,
-                  )
-              else:
-                  html = html.replace('</head>', pwa_meta + '</head>', 1)
-          sw_script = '''
-<script>
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw.js').catch(function (e) {
-      console.warn('SW register failed', e);
-    });
-  });
-}
-</script>
-'''
+              html = html.replace('<link rel=\"manifest\" href=\"manifest.json\">', '<link rel=\"manifest\" href=\"manifest.json\">\\n' + meta, 1)
+          sw = '''<script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('./sw.js').catch(function(e){console.warn(e);});});}</script>'''
           if 'serviceWorker' not in html:
-              if '</body>' in html:
-                  html = html.replace('</body>', sw_script + '</body>', 1)
-              else:
-                  html = html + sw_script
+              html = html.replace('</body>', sw + '</body>', 1) if '</body>' in html else html + sw
           Path('index.html').write_text(html, encoding='utf-8')
-          print('patched index.html', Path('index.html').stat().st_size)
-          PY
+          print('ok', Path('index.html').stat().st_size)
+          "
 
-      - name: Ensure PWA files
+      - name: Write manifest and SW
         run: |
           cat > manifest.json << 'EOF'
           {
@@ -84,44 +52,24 @@ if ('serviceWorker' in navigator) {
             "background_color": "#ffffff",
             "theme_color": "#78A8E8",
             "icons": [
-              {
-                "src": "icons/icon-192x192.png",
-                "type": "image/png",
-                "sizes": "192x192",
-                "purpose": "any"
-              },
-              {
-                "src": "icons/icon-512x512.png",
-                "type": "image/png",
-                "sizes": "512x512",
-                "purpose": "any"
-              },
-              {
-                "src": "icons/icon-512x512.png",
-                "type": "image/png",
-                "sizes": "512x512",
-                "purpose": "maskable"
-              }
+              {"src": "icons/icon-192x192.png", "type": "image/png", "sizes": "192x192", "purpose": "any"},
+              {"src": "icons/icon-512x512.png", "type": "image/png", "sizes": "512x512", "purpose": "any"},
+              {"src": "icons/icon-512x512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable"}
             ]
           }
           EOF
           cat > sw.js << 'EOF'
           const CACHE_NAME = 'eve-chat-v1';
           const CORE = ['./', './index.html', './manifest.json', './icons/icon-192x192.png', './icons/icon-512x512.png'];
-          self.addEventListener('install', (event) => {
-            event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE)).then(() => self.skipWaiting()));
-          });
-          self.addEventListener('activate', (event) => {
-            event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
-          });
-          self.addEventListener('fetch', (event) => {
-            const req = event.request;
-            if (req.method !== 'GET') return;
-            event.respondWith(caches.match(req).then((cached) => {
-              const fetched = fetch(req).then((res) => {
+          self.addEventListener('install', e => e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(CORE)).then(() => self.skipWaiting())));
+          self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+          self.addEventListener('fetch', e => {
+            if (e.request.method !== 'GET') return;
+            e.respondWith(caches.match(e.request).then(cached => {
+              const fetched = fetch(e.request).then(res => {
                 if (res && res.status === 200 && res.type === 'basic') {
                   const clone = res.clone();
-                  caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+                  caches.open(CACHE_NAME).then(c => c.put(e.request, clone));
                 }
                 return res;
               }).catch(() => cached);
@@ -130,15 +78,10 @@ if ('serviceWorker' in navigator) {
           });
           EOF
 
-      - name: Commit and push
+      - name: Commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html manifest.json sw.js icons favicon.ico || true
+          git add -A
           git status
-          if git diff --staged --quiet; then
-            echo "No changes"
-          else
-            git commit -m "Import EVE Chat with full PWA support"
-            git push
-          fi
+          git diff --staged --quiet || (git commit -m "Import EVE Chat with full PWA" && git push)
