@@ -14,25 +14,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Inject SW if missing
+      - name: Inject SW before last body close
         run: |
           python3 << 'PY'
           from pathlib import Path
           p = Path('index.html')
           html = p.read_text(encoding='utf-8', errors='ignore')
           marker = '<!-- EVE-PWA-SW -->'
-          if marker not in html:
-              sw = '''\n<!-- EVE-PWA-SW -->\n<script>\nif ('serviceWorker' in navigator) {\n  window.addEventListener('load', function () {\n    navigator.serviceWorker.register('./sw.js').catch(function (e) { console.warn(e); });\n  });\n}\n</script>\n'''
-              if '</body>' in html:
-                  html = html.replace('</body>', sw + '</body>', 1)
-              else:
-                  html = html + sw
-              p.write_text(html, encoding='utf-8')
-              print('injected')
+          # Remove any previous bad injections
+          while marker in html:
+              start = html.find(marker)
+              end = html.find('</script>', start)
+              if end == -1:
+                  break
+              html = html[:start] + html[end+9:]
+          sw = '''\n<!-- EVE-PWA-SW -->\n<script>\nif ('serviceWorker' in navigator) {\n  window.addEventListener('load', function () {\n    navigator.serviceWorker.register('./sw.js').catch(function (e) { console.warn(e); });\n  });\n}\n</script>\n'''
+          # Inject only before the last </body>
+          idx = html.rfind('</body>')
+          if idx == -1:
+              html = html + sw
           else:
-              print('already present')
+              html = html[:idx] + sw + html[idx:]
+          p.write_text(html, encoding='utf-8')
+          print('injected at', idx)
+          print('marker count', html.count(marker))
+          print('tail', repr(html[-400:]))
           PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add index.html
-          git diff --staged --quiet || (git commit -m "Inject Service Worker registration" && git push)
+          git diff --staged --quiet || (git commit -m "Fix: inject Service Worker before real </body>" && git push)
