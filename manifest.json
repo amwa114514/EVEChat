@@ -3,7 +3,7 @@
   "short_name": "EVE Chat",
   "description": "你的专属虚拟聊天器应用",
   "start_url": "./index.html",
-  "scope": ". dual",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#ffffff",
