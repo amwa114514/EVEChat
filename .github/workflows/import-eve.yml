@@ -1,0 +1,45 @@
+name: Import EVE Chat App
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and patch
+        run: |
+          mkdir -p icons
+          curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/index.html" -o index.raw.html
+          curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/icons/icon-192x192.png" -o icons/icon-192x192.png
+          curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/icons/icon-512x512.png" -o icons/icon-512x512.png
+          curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/favicon.ico" -o favicon.ico || true
+          python3 -c "
+from pathlib import Path
+html = Path('index.raw.html').read_text(encoding='utf-8', errors='ignore')
+if html.startswith(chr(0xfeff)):
+    html = html[1:]
+meta = '''    <meta name=\"theme-color\" content=\"#78A8E8\">\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"default\">\n    <meta name=\"apple-mobile-web-app-title\" content=\"EVE Chat\">\n    <link rel=\"apple-touch-icon\" href=\"icons/icon-192x192.png\">\n'''
+if 'apple-mobile-web-app-capable' not in html:
+    html = html.replace('<link rel=\"manifest\" href=\"manifest.json\">', '<link rel=\"manifest\" href=\"manifest.json\">\\n' + meta, 1)
+sw = '''\\n<!-- EVE-PWA-SW -->\\n<script>if (\"serviceWorker\" in navigator) { window.addEventListener(\"load\", function () { navigator.serviceWorker.register(\"./sw.js\").catch(function (e) { console.warn(e); }); }); }</script>\\n'''
+if '<!-- EVE-PWA-SW -->' not in html:
+    html = html.replace('</body>', sw + '</body>', 1) if '</body>' in html else html + sw
+Path('index.html').write_text(html, encoding='utf-8')
+print('ok', Path('index.html').stat().st_size)
+"
+          printf '%s\n' '{' '  "name": "EVE Chat",' '  "short_name": "EVE Chat",' '  "description": "你的专属虚拟聊天器应用",' '  "start_url": "./index.html",' '  "scope": "./",' '  "display": "standalone",' '  "orientation": "portrait",' '  "background_color": "#ffffff",' '  "theme_color": "#78A8E8",' '  "icons": [' '    {"src": "icons/icon-192x192.png", "type": "image/png", "sizes": "192x192", "purpose": "any"},' '    {"src": "icons/icon-512x512.png", "type": "image/png", "sizes": "512x512", "purpose": "any"},' '    {"src": "icons/icon-512x512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable"}' '  ]' '}' > manifest.json
+          printf '%s\n' "const CACHE_NAME = 'eve-chat-v1';" "const CORE = ['./', './index.html', './manifest.json', './icons/icon-192x192.png', './icons/icon-512x512.png'];" "self.addEventListener('install', e => e.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(CORE)).then(() => self.skipWaiting())));" "self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))).then(() => self.clients.claim())));" "self.addEventListener('fetch', e => { if (e.request.method !== 'GET') return; e.respondWith(caches.match(e.request).then(cached => { const fetched = fetch(e.request).then(res => { if (res && res.status === 200 && res.type === 'basic') { const clone = res.clone(); caches.open(CACHE_NAME).then(c => c.put(e.request, clone)); } return res; }).catch(() => cached); return cached || fetched; })); });" > sw.js
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html manifest.json sw.js icons favicon.ico
+          git status
+          git diff --staged --quiet || (git commit -m "Import EVE Chat with full PWA and SW" && git push)
