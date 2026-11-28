@@ -19,24 +19,60 @@ jobs:
           curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/icons/icon-192x192.png" -o icons/icon-192x192.png
           curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/icons/icon-512x512.png" -o icons/icon-512x512.png
           curl -fsSL "https://vwqnz4ub2ngawnasgiqpowbvq8jbeyvawtwqg.netlify.app/favicon.ico" -o favicon.ico || true
-          ls -la
 
       - name: Patch index for PWA
         run: |
-          python3 -c "
+          python3 << 'PY'
           from pathlib import Path
           html = Path('index.raw.html').read_text(encoding='utf-8', errors='ignore')
           if html.startswith('\ufeff'):
               html = html[1:]
-          meta = '''    <meta name=\"theme-color\" content=\"#78A8E8\">\n    <meta name=\"mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\">\n    <meta name=\"apple-mobile-web-app-status-bar-style\" content=\"default\">\n    <meta name=\"apple-mobile-web-app-title\" content=\"EVE Chat\">\n    <link rel=\"apple-touch-icon\" href=\"icons/icon-192x192.png\">\n'''
+          # Remove any previous injection markers
+          marker = '<!-- EVE-PWA-SW -->'
+          if marker in html:
+              start = html.find(marker)
+              end = html.find('</script>', start)
+              if end != -1:
+                  html = html[:start] + html[end+9:]
+          meta = '''
+    <meta name="theme-color" content="#78A8E8">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="EVE Chat">
+    <link rel="apple-touch-icon" href="icons/icon-192x192.png">
+'''
           if 'apple-mobile-web-app-capable' not in html:
-              html = html.replace('<link rel=\"manifest\" href=\"manifest.json\">', '<link rel=\"manifest\" href=\"manifest.json\">\\n' + meta, 1)
-          sw = '''<script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('./sw.js').catch(function(e){console.warn(e);});});}</script>'''
-          if 'serviceWorker' not in html:
-              html = html.replace('</body>', sw + '</body>', 1) if '</body>' in html else html + sw
+              if '<link rel="manifest" href="manifest.json">' in html:
+                  html = html.replace(
+                      '<link rel="manifest" href="manifest.json">',
+                      '<link rel="manifest" href="manifest.json">' + meta,
+                      1,
+                  )
+              else:
+                  html = html.replace('</head>', meta + '</head>', 1)
+          sw = '''
+<!-- EVE-PWA-SW -->
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('./sw.js').catch(function (e) {
+      console.warn('SW register failed', e);
+    });
+  });
+}
+</script>
+'''
+          if marker not in html:
+              if '</body>' in html:
+                  html = html.replace('</body>', sw + '</body>', 1)
+              else:
+                  html = html + sw
           Path('index.html').write_text(html, encoding='utf-8')
-          print('ok', Path('index.html').stat().st_size)
-          "
+          print('patched', Path('index.html').stat().st_size)
+          print('has apple', 'apple-mobile-web-app-capable' in html)
+          print('has marker', marker in html)
+          PY
 
       - name: Write manifest and SW
         run: |
@@ -84,4 +120,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git status
-          git diff --staged --quiet || (git commit -m "Import EVE Chat with full PWA" && git push)
+          git diff --staged --quiet || (git commit -m "Import EVE Chat with full PWA (forced SW inject)" && git push)
